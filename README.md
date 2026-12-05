@@ -133,12 +133,13 @@ Instead of automatically publishing AI-generated information, WardWise includes 
 | Backend | Python, FastAPI | APIs, validation and orchestration |
 | AI | Google Gemini API | Notice understanding, Q&A and issue classification |
 | Validation | Pydantic | Structured AI responses and API validation |
-| Document processing | pypdf | PDF text extraction |
-| Database | Firebase Firestore | Application data persistence |
-| File storage | Firebase Storage | Public notice PDFs and issue images |
+| Document processing | pypdf + Gemini multimodal | PDF text extraction and scanned PDF/image OCR fallback |
+| Database | SQLite (`backend/data/wardwise.db`) | Application data persistence (MVP) |
+| File storage | Local filesystem (`backend/data/uploads/`) | Restricted local storage for notice PDFs/images and citizen photos |
+| Security rules scaffolding | Firebase (`firebase/firestore.rules`, `firebase/storage.rules`) | Future-ready security-rule scaffolding (not active in current MVP) |
 | Development | Google AI Studio, Antigravity | AI development and integration |
 
-The proposed stack is subject to the official GDG starter requirements and mentor guidance. Any mandatory starter or integration requirement takes priority.
+> **Note on Firebase vs. SQLite:** The current running MVP uses **SQLite** and **restricted local filesystem storage**. Firestore and Firebase Storage are **not** connected or active; the `firebase/` directory contains security-rule scaffolding for potential future migration.
 
 ## 6. System Architecture
 
@@ -156,12 +157,12 @@ WardWise follows a frontend-backend architecture with separate AI processing and
              +----------+----------+
              |                     |
              v                     v
-       Gemini AI Services     Firebase Services
+       Gemini AI Services     SQLite + Local Storage
              |                     |
-     +-------+-------+       +-----+------+
-     |       |       |       |            |
-   Notice   Notice  Issue  Firestore   Storage
-  Analysis    Q&A  Analysis
+     +-------+-------+       +-----+----------+
+     |       |       |       |                |
+   Notice   Notice  Issue  SQLite DB     Local Uploads
+  Analysis    Q&A  Analysis (wardwise.db) (notices/, issues/)
      |       |       |
      +-------+-------+
              |
@@ -189,9 +190,9 @@ Handles API requests, document validation, authentication, AI orchestration, per
 
 Provides structured notice extraction, document-grounded question answering and citizen issue classification.
 
-**Firebase**
+**SQLite & Local Storage**
 
-Provides data persistence and file storage, subject to the configured project and security rules.
+Provides persistent storage for documents, published notices, citizen issue reports, feed posts, and Q&A logs (`backend/data/wardwise.db`), plus restricted local storage for uploaded notice PDFs/images and citizen issue photos (`backend/data/uploads/`). Firebase (`firebase/firestore.rules`, `firebase/storage.rules`) is preserved only as future security-rule scaffolding and is not active.
 
 ---
 
@@ -369,37 +370,31 @@ wardwise/
 
 ### Prerequisites
 
-- Python 3.10 or a compatible version supported by the project's dependencies.
-- Node.js and npm.
-- A Google AI Studio API key.
-- Firebase project credentials if Firebase integration is enabled.
-
-Use the actual project configuration and GDG starter instructions if they differ from these examples.
+- Python 3.10+ (tested on Python 3.14.4).
+- Node.js 18+ and npm (tested on Node v24.18.0).
+- A Google AI Studio (`GEMINI_API_KEY`) key for live Gemini AI calls.
 
 ### Clone the repository
 
-```bash
+```powershell
 git clone <repository-url>
-cd wardwise
+cd WardWise-
 ```
 
-### Backend setup
+### Backend setup (Windows PowerShell)
 
-Windows PowerShell:
+From the repository root:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r backend/requirements.txt
+```
+
+Copy `.env.example` to `.env` in the repository root and set `GEMINI_API_KEY` (never commit `.env`), then start the backend from `backend/`:
 
 ```powershell
 cd backend
-
-py -m venv .venv
-
-.venv\Scripts\Activate.ps1
-
-pip install -r requirements.txt
-```
-
-Configure the required environment variables, then start the backend:
-
-```powershell
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -434,10 +429,22 @@ Create a private `.env` file for local development.
 Example `.env.example`:
 
 ```env
-# Backend
+# Backend (Gemini AI - never expose to frontend)
 GEMINI_API_KEY=
-GEMINI_MODEL=
+GEMINI_MODEL=gemini-2.5-flash
 
+# Storage & Persistence (Active MVP)
+STORAGE_BACKEND=sqlite
+DATABASE_PATH=./backend/data/wardwise.db
+UPLOAD_DIR=./backend/data/uploads
+MAX_PDF_SIZE_MB=20
+MAX_IMAGE_SIZE_MB=20
+
+# Demo-only admin token (prototype only)
+DEMO_ADMIN_TOKEN=wardwise-demo-admin-token
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+
+# Optional Firebase (inactive in SQLite MVP)
 FIREBASE_PROJECT_ID=
 FIREBASE_STORAGE_BUCKET=
 GOOGLE_APPLICATION_CREDENTIALS=
@@ -461,21 +468,29 @@ VITE_API_BASE_URL=http://localhost:8000
 
 WardWise should be tested at both the AI service and application levels.
 
-### AI service tests
+### Backend & AI service tests (mocked Gemini)
 
 Run from the repository root:
 
-```bash
-pytest tests/ai -v
+```powershell
+python -m pytest tests/ -v
 ```
 
 ### Frontend checks
 
-If the corresponding scripts are configured:
+From `frontend/`:
 
-```bash
+```powershell
 npm run build
 npm run lint
+```
+
+Frontend API adapter unit tests (from repository root):
+
+```powershell
+.\frontend\node_modules\.bin\rolldown.cmd tests\frontend\test_api_adapters.ts --platform node --format esm --file tests\frontend\test_api_adapters.bundle.mjs
+node --test tests\frontend\test_api_adapters.bundle.mjs
+Remove-Item tests\frontend\test_api_adapters.bundle.mjs
 ```
 
 ### Important application test scenarios

@@ -5,7 +5,8 @@ pydantic-settings>=2.2.0
 python-dotenv>=1.0.1
 python-multipart>=0.0.9
 pypdf>=4.2.0
+google-genai>=1.0.0
 httpx>=0.27.0
 pytest>=8.2.0
-# Optional for Firebase persistence/storage when enabled:
+# Optional (inactive in SQLite MVP; kept for future Firebase migration):
 # firebase-admin>=6.5.0

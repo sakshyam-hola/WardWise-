@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { StatusBanner } from '../../components/common/StatusBanner';
-import { ApiError, getFeed, setMockModeOverride } from '../../services/api';
+import { ApiError, getNoticeById, setMockModeOverride } from '../../services/api';
 import type { OfficialNoticeFeedItem } from '../../types/wardwise';
 import { NoticeQaPanel } from '../questions/NoticeQaPanel';
 
@@ -26,17 +26,14 @@ export function NoticeDetailsPage({ mockMode, onSyncMockMode }: NoticeDetailsPag
     let active = true;
 
     async function fetchNotice() {
+      if (!id) return;
       try {
-        const res = await getFeed({ type: 'official_source_notice' });
-        const found = res.items.find(
-          (item): item is OfficialNoticeFeedItem =>
-            item.recordType === 'official_source_notice' && item.id === id
-        );
+        const res = await getNoticeById(id);
         if (!active) return;
-        if (!found) {
+        if (!res.item) {
           setNoticeError({ message: 'Notice not found.', isNetwork: false });
         } else {
-          setNotice(found);
+          setNotice(res.item);
           setNoticeError(null);
         }
       } catch (err) {

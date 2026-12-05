@@ -1,4 +1,6 @@
 import type {
+  BackendFeedPost,
+  BackendNoticeRecord,
   CitizenIssueFeedItem,
   CreateIssueRequest,
   FeedFilterType,
@@ -18,11 +20,11 @@ import {
   INITIAL_MOCK_FEED,
 } from './mockData';
 
-const RAW_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:8000';
+const ENV = (import.meta as { env?: Record<string, string | undefined> }).env || {};
+const RAW_BASE_URL = ENV.VITE_API_BASE_URL || 'http://localhost:8000';
 export const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, '');
 
-const ENV_USE_MOCK = String(import.meta.env.VITE_USE_MOCK_API || '').toLowerCase() === 'true';
+const ENV_USE_MOCK = String(ENV.VITE_USE_MOCK_API || '').toLowerCase() === 'true';
 
 const ALLOWED_ISSUE_CATEGORIES = new Set<IssueCategory>([
   'pothole',
@@ -152,7 +154,108 @@ function normalizeNoticeExtraction(raw: Partial<NoticeExtraction> | undefined): 
   };
 }
 
-function normalizeFeedItem(raw: FeedItem): FeedItem {
+function readString(val: unknown): string | null {
+  return typeof val === 'string' && val.trim() !== '' ? val : null;
+}
+
+function readStringArray(val: unknown): string[] {
+  return Array.isArray(val) ? val.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function readNumberArray(val: unknown): number[] {
+  return Array.isArray(val) ? val.filter((v): v is number => typeof v === 'number') : [];
+}
+
+export function adaptBackendNoticeRecord(record: BackendNoticeRecord): OfficialNoticeFeedItem {
+  return {
+    id: record.id,
+    recordType: 'official_source_notice',
+    createdAt: record.publishedAt,
+    importedAt: record.publishedAt,
+    sourceUrl: record.sourceUrl || '',
+    fileName: record.fileName,
+    aiSummaryLabel: record.isAiSummary === false ? 'Reviewed Notice Summary' : 'AI-Generated Summary',
+    extraction: normalizeNoticeExtraction({
+      noticeType: record.noticeType,
+      title: record.title,
+      issuingAuthority: record.issuingAuthority ?? null,
+      publishedDate: record.publishedDate ?? null,
+      deadline: record.deadline ?? null,
+      projectName: record.projectName ?? null,
+      location: record.location ?? null,
+      budgetText: record.budgetText ?? null,
+      tenderReference: record.tenderReference ?? null,
+      summaryEn: record.summaryEn,
+      summaryNe: record.summaryNe ?? null,
+      keyPoints: record.keyPoints ?? [],
+      missingFields: record.missingFields ?? [],
+      uncertainties: record.uncertainties ?? [],
+      sourcePages: record.sourcePages ?? [],
+    }),
+  };
+}
+
+export function adaptBackendFeedPost(post: BackendFeedPost): FeedItem {
+  const meta = post.metadata || {};
+
+  if (post.postType === 'official_source_notice') {
+    return {
+      id: post.referenceId || post.id,
+      recordType: 'official_source_notice',
+      createdAt: post.createdAt,
+      importedAt: post.createdAt,
+      sourceUrl: post.sourceUrl || '',
+      fileName: readString(meta.fileName) ?? undefined,
+      aiSummaryLabel: post.isAiSummary ? 'AI-Generated Summary' : 'Reviewed Notice Summary',
+      extraction: normalizeNoticeExtraction({
+        noticeType: readString(meta.noticeType) ?? post.category ?? null,
+        title: post.title,
+        issuingAuthority: post.issuingAuthority ?? null,
+        publishedDate: readString(meta.publishedDate),
+        deadline: readString(meta.deadline),
+        projectName: readString(meta.projectName),
+        location: post.location ?? null,
+        budgetText: readString(meta.budgetText),
+        tenderReference: readString(meta.tenderReference),
+        summaryEn: post.summary || null,
+        summaryNe: post.summaryNe ?? null,
+        keyPoints: readStringArray(meta.keyPoints),
+        missingFields: readStringArray(meta.missingFields),
+        uncertainties: readStringArray(meta.uncertainties),
+        sourcePages: readNumberArray(meta.sourcePages),
+      }),
+    };
+  }
+
+  const rawCategory = (post.category || 'other') as IssueCategory;
+  const category = ALLOWED_ISSUE_CATEGORIES.has(rawCategory) ? rawCategory : 'other';
+  const description = readString(meta.description) || post.summary || '';
+  const imageRef = readString(meta.imageRef);
+  const hasImage = Boolean(meta.hasImage) || Boolean(imageRef);
+
+  return {
+    id: post.id,
+    recordType: 'citizen_issue_report',
+    createdAt: post.createdAt,
+    status: post.status || 'awaiting_review',
+    category,
+    description,
+    aiSummary: post.summary || null,
+    location: post.location || readString(meta.locationText) || 'Not specified',
+    ward: readString(meta.ward),
+    // Backend intentionally does not expose public image URLs for citizen privacy;
+    // preserve imageRef/hasImage without creating broken <img> URLs.
+    photoUrl: null,
+    hasImage,
+    imageRef,
+    citizenLabel: readString(meta.disclaimer) || 'Citizen-submitted · Awaiting review',
+  };
+}
+
+export function normalizeFeedItem(raw: FeedItem | BackendFeedPost): FeedItem {
+  if ('postType' in raw) {
+    return adaptBackendFeedPost(raw);
+  }
   if (raw.recordType === 'official_source_notice') {
     return {
       ...raw,
@@ -167,6 +270,8 @@ function normalizeFeedItem(raw: FeedItem): FeedItem {
     aiSummary: raw.aiSummary ?? null,
     ward: raw.ward ?? null,
     photoUrl: raw.photoUrl ?? null,
+    hasImage: raw.hasImage ?? Boolean(raw.photoUrl || raw.imageRef),
+    imageRef: raw.imageRef ?? null,
     citizenLabel: raw.citizenLabel || 'Citizen-submitted · Awaiting review',
   };
 }
@@ -203,9 +308,31 @@ export async function getFeed(params?: {
     search.set('ward', params.ward);
   }
   const query = search.toString() ? `?${search.toString()}` : '';
-  const data = await requestJson<FeedItem[] | { items: FeedItem[] }>(`/api/feed${query}`);
+  const data = await requestJson<
+    Array<FeedItem | BackendFeedPost> | { items: Array<FeedItem | BackendFeedPost> }
+  >(`/api/feed${query}`);
   const rawItems = Array.isArray(data) ? data : data.items || [];
   return { items: rawItems.map(normalizeFeedItem), isMock: false };
+}
+
+export async function getNoticeById(
+  noticeId: string
+): Promise<{ item: OfficialNoticeFeedItem | null; isMock: boolean }> {
+  if (isMockModeEnabled()) {
+    const found = mockFeedStore.find(
+      (item): item is OfficialNoticeFeedItem =>
+        item.recordType === 'official_source_notice' && item.id === noticeId
+    );
+    return { item: found ?? null, isMock: true };
+  }
+
+  const raw = await requestJson<BackendNoticeRecord | OfficialNoticeFeedItem>(
+    `/api/notices/${encodeURIComponent(noticeId)}`
+  );
+  if ('recordType' in raw) {
+    return { item: normalizeFeedItem(raw) as OfficialNoticeFeedItem, isMock: false };
+  }
+  return { item: adaptBackendNoticeRecord(raw), isMock: false };
 }
 
 export async function analyzeNotice(
@@ -220,6 +347,7 @@ export async function analyzeNotice(
   // Do NOT set Content-Type manually; browser sets multipart/form-data boundary
   const formData = new FormData();
   formData.append('file', file);
+  formData.append('language', 'both');
   if (sourceUrl && sourceUrl.trim()) {
     formData.append('sourceUrl', sourceUrl.trim());
   }
@@ -271,20 +399,30 @@ export async function publishNotice(
     return { item: created, isMock: true };
   }
 
-  const raw = await requestJson<OfficialNoticeFeedItem | { item: OfficialNoticeFeedItem }>(
-    '/api/notices/publish',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Admin-Role': adminRole,
-      },
-      body: JSON.stringify(payload),
-    }
-  );
+  const raw = await requestJson<
+    | OfficialNoticeFeedItem
+    | BackendNoticeRecord
+    | { item?: OfficialNoticeFeedItem | BackendNoticeRecord; notice?: BackendNoticeRecord }
+  >('/api/notices/publish', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Role': adminRole,
+    },
+    body: JSON.stringify(payload),
+  });
 
-  const item = 'item' in raw ? raw.item : raw;
-  return { item: normalizeFeedItem(item) as OfficialNoticeFeedItem, isMock: false };
+  const candidate =
+    'notice' in raw && raw.notice
+      ? raw.notice
+      : 'item' in raw && raw.item
+        ? raw.item
+        : (raw as OfficialNoticeFeedItem | BackendNoticeRecord);
+
+  if ('recordType' in candidate) {
+    return { item: normalizeFeedItem(candidate) as OfficialNoticeFeedItem, isMock: false };
+  }
+  return { item: adaptBackendNoticeRecord(candidate), isMock: false };
 }
 
 export async function askNoticeQuestion(
@@ -396,13 +534,14 @@ export async function createIssue(
     formData.append('image', payload.photoFile);
   }
 
-  const raw = await requestJson<CitizenIssueFeedItem | { item: CitizenIssueFeedItem }>(
-    '/api/issues',
-    {
-      method: 'POST',
-      body: formData,
-    }
-  );
+  const raw = await requestJson<
+    | CitizenIssueFeedItem
+    | BackendFeedPost
+    | { item: CitizenIssueFeedItem | BackendFeedPost }
+  >('/api/issues', {
+    method: 'POST',
+    body: formData,
+  });
 
   const item = 'item' in raw ? raw.item : raw;
   return { item: normalizeFeedItem(item) as CitizenIssueFeedItem, isMock: false };

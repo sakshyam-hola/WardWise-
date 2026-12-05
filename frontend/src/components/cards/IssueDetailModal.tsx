@@ -111,6 +111,11 @@ export function IssueDetailModal({ issue, onClose }: IssueDetailModalProps) {
               style={{ maxHeight: '340px' }}
             />
           </div>
+        ) : issue.hasImage ? (
+          <div className="ww-alert ww-alert-info" style={{ marginBottom: '1rem' }}>
+            A citizen photo was attached ({issue.imageRef || 'private reference'}) and is stored in
+            restricted backend storage without public URL exposure.
+          </div>
         ) : null}
 
         <div className="ww-alert ww-alert-info">

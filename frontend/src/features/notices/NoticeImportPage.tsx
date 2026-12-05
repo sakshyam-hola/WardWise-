@@ -22,10 +22,19 @@ export function NoticeImportPage() {
     setError(null);
     setPublishedNotice(null);
     const file = e.target.files?.[0] || null;
-    if (file && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      setError('Please select a PDF file (.pdf).');
-      setSelectedFile(null);
-      return;
+    if (file) {
+      const lower = file.name.toLowerCase();
+      const allowedExt = /\.(pdf|jpe?g|png|webp)$/.test(lower);
+      const allowedMime =
+        file.type === 'application/pdf' ||
+        file.type === 'image/jpeg' ||
+        file.type === 'image/png' ||
+        file.type === 'image/webp';
+      if (!allowedExt && !allowedMime) {
+        setError('Please select a PDF or notice image (.pdf, .jpg, .png, .webp).');
+        setSelectedFile(null);
+        return;
+      }
     }
     setSelectedFile(file);
   };
@@ -154,12 +163,12 @@ export function NoticeImportPage() {
         <div className="ww-grid-2">
           <div className="ww-field">
             <label htmlFor="notice-pdf" className="ww-label">
-              Public Notice PDF <span style={{ color: 'var(--red-700)' }}>*</span>
+              Public Notice PDF or Image <span style={{ color: 'var(--red-700)' }}>*</span>
             </label>
             <input
               id="notice-pdf"
               type="file"
-              accept="application/pdf,.pdf"
+              accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               className="ww-input"
               onChange={handleFileChange}
               disabled={analyzing || publishing}

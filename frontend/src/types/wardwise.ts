@@ -103,9 +103,59 @@ export interface CitizenIssueFeedItem {
   location: string;
   ward: string | null;
   photoUrl: string | null;
+  hasImage?: boolean;
+  imageRef?: string | null;
   citizenLabel: string;
 }
 
 export type FeedItem = OfficialNoticeFeedItem | CitizenIssueFeedItem;
 
 export type FeedFilterType = 'all' | 'official_source_notice' | 'citizen_issue_report';
+
+/** Backend FeedPost schema returned by GET /api/feed and POST /api/issues. */
+export interface BackendFeedPost {
+  id: string;
+  postType: 'official_source_notice' | 'citizen_issue_report';
+  referenceId: string;
+  title: string;
+  summary: string;
+  summaryNe?: string | null;
+  category?: string | null;
+  issuingAuthority?: string | null;
+  sourceUrl?: string | null;
+  location?: string | null;
+  status: string;
+  isAiSummary?: boolean;
+  isVerifiedGovernment?: boolean;
+  createdAt: string;
+  metadata?: Record<string, unknown>;
+}
+
+/** Backend NoticeRecord schema returned by POST /api/notices/publish and GET /api/notices/{id}. */
+export interface BackendNoticeRecord {
+  id: string;
+  documentId: string;
+  fileName: string;
+  pageCount: number;
+  sourceUrl?: string | null;
+  noticeType: string;
+  title: string;
+  issuingAuthority?: string | null;
+  publishedDate?: string | null;
+  deadline?: string | null;
+  projectName?: string | null;
+  location?: string | null;
+  budgetText?: string | null;
+  tenderReference?: string | null;
+  summaryEn: string;
+  summaryNe?: string;
+  keyPoints?: string[];
+  missingFields?: string[];
+  uncertainties?: string[];
+  sourcePages?: number[];
+  reviewNotes?: string | null;
+  publishedByRole?: string;
+  isVerifiedGovernment?: boolean;
+  isAiSummary?: boolean;
+  publishedAt: string;
+}

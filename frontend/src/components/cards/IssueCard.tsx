@@ -62,6 +62,19 @@ export function IssueCard({ item, onSelect }: IssueCardProps) {
             className="ww-photo-preview"
             style={{ width: '160px', height: '115px' }}
           />
+        ) : item.hasImage ? (
+          <div
+            style={{
+              padding: '0.5rem 0.75rem',
+              backgroundColor: 'var(--bg-page)',
+              border: '1px solid var(--border-color)',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: '0.82rem',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Photo attached (stored privately in restricted backend storage)
+          </div>
         ) : null}
       </div>
 

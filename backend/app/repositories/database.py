@@ -306,6 +306,8 @@ class WardWiseRepository:
             "budgetText": notice.budgetText,
             "tenderReference": notice.tenderReference,
             "keyPoints": notice.keyPoints,
+            "missingFields": notice.missingFields,
+            "uncertainties": notice.uncertainties,
             "sourcePages": notice.sourcePages,
             "fileName": notice.fileName,
             "pageCount": notice.pageCount,
