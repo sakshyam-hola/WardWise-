@@ -96,11 +96,12 @@ def classify_issue(
 
 
 DetailedIssueCategory = Literal[
+    "pothole",
     "drainage",
     "waste",
-    "road",
-    "footpath",
     "streetlight",
+    "footpath",
+    "water_supply",
     "other",
 ]
 

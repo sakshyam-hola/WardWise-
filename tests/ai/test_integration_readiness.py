@@ -94,7 +94,7 @@ def test_all_three_async_functions_awaitable_and_json_serializable() -> None:
     )
     issue_client = _mock_client(
         {
-            "category": "road",
+            "category": "pothole",
             "summary": "Road surface appears damaged.",
             "observations": [],
             "possible_impact": "May affect vehicles.",

@@ -1,5 +1,11 @@
 """WardWise Gemini AI service layer."""
 
+from .document_extraction import (
+    DocumentExtractionResult,
+    ExtractedPage,
+    extractNoticeFromFile,
+    extract_notice_from_file,
+)
 from .gemini_service import (
     GeminiConfigurationError,
     GeminiRateLimitError,
@@ -29,6 +35,8 @@ from .notice_qa import (
 )
 
 __all__ = [
+    "DocumentExtractionResult",
+    "ExtractedPage",
     "GeminiConfigurationError",
     "GeminiRateLimitError",
     "GeminiResponseError",
@@ -47,5 +55,7 @@ __all__ = [
     "classifyIssue",
     "classify_issue",
     "create_gemini_client",
+    "extractNoticeFromFile",
+    "extract_notice_from_file",
     "extract_text_from_pdf",
 ]

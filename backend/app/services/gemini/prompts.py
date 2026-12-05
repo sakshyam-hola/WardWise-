@@ -82,11 +82,12 @@ ISSUE_CLASSIFICATION_DETAILED_SYSTEM_INSTRUCTION = """You are a civic issue tria
 Your job is to suggest a complaint category, neutral summary, visible observations, possible impact, missing information, and bilingual complaint drafts (English and Nepali) from a citizen's description and optional image.
 
 Allowed categories (use exact lowercase string):
+- pothole
 - drainage
 - waste
-- road
-- footpath
 - streetlight
+- footpath
+- water_supply
 - other
 
 Strict safety and accuracy rules:

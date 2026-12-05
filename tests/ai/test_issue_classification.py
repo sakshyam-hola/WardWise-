@@ -71,14 +71,14 @@ def test_waste_with_image() -> None:
 
 def test_road_damage() -> None:
     payload = _base_payload(
-        category="road",
+        category="pothole",
         summary="A pothole appears to be present on the road surface.",
         observations=["Uneven asphalt is visible."],
     )
     res = asyncio.run(
         classifyIssue("Deep pothole on main road", FAKE_JPEG, "image/jpeg", client=_mock_client(payload))
     )
-    assert res["category"] == "road"
+    assert res["category"] == "pothole"
 
 
 def test_streetlight_without_image() -> None:
