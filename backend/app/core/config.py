@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     # Gemini AI (kept strictly on backend)
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # Optional Firebase settings
     FIREBASE_PROJECT_ID: str = ""

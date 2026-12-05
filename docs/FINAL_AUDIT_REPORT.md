@@ -9,9 +9,9 @@
 ## 1. EXECUTIVE SUMMARY
 
 - **Overall Health:** Good core architecture across all three member contributions, with **critical frontend–backend schema mismatches** and **dependency/documentation drift** identified and resolved during this audit.
-- **Release-Readiness Verdict:** **READY WITH MINOR LIMITATIONS** (all 78 backend/AI/integration tests and 4 frontend adapter unit tests pass, TypeScript build and `oxlint` pass with 0 errors/warnings; live Gemini API smoke tests were **NOT RUN** because `GEMINI_API_KEY` is not configured in this local environment, and interactive browser UI tests were not run).
-- **Issues Found:** 8 confirmed issues (2 Critical, 3 High, 3 Medium).
-- **Issues Fixed:** 8 confirmed issues fixed on `chore/final-audit-fixes`.
+- **Release-Readiness Verdict:** **READY WITH MINOR LIMITATIONS** (all 78 backend/AI/integration tests and 4 frontend adapter unit tests pass; TypeScript build and `oxlint` pass with 0 errors/warnings; live Gemini smoke tests passed 3/4 checks on `gemini-3.5-flash-lite` with TEST 4 hitting a transient `503 UNAVAILABLE` high-demand error; interactive browser UI tests were not run due to browser subagent quota exhaustion).
+- **Issues Found:** 9 confirmed issues (2 Critical, 4 High, 3 Medium).
+- **Issues Fixed:** 9 confirmed issues fixed on `chore/final-audit-fixes`.
 - **Unresolved / Accepted Prototype Limitations:** 4 documented prototype limitations (no live `GEMINI_API_KEY` in environment, no interactive browser run in this session, prototype-only `demo-admin` header auth, and intentional non-serving of citizen issue photos via public URLs).
 
 ---
@@ -54,7 +54,7 @@
 - **Notice Intelligence:** `analyzeNotice()` preserves Bikram Sambat dates and monetary units as written, populates `missingFields` and `uncertainties`, and defends against prompt injection in `NOTICE_ANALYSIS_SYSTEM_INSTRUCTION`.
 - **Grounded Q&A:** `answerNoticeQuestion()` returns `NoticeQADetailedResult` (`answer`, `language`, `cannot_answer`, `source_pages`, `source_sections`, `supporting_excerpt`, `confidence`, `caveats`) and enforces document-only grounding.
 - **Issue Classification:** `classifyIssue()` supports text-only and image-assisted classification, preserves MIME type via `_resolve_image_input()`, and enforces safety rules (no face/plate identification, no blame, no guessed GPS addresses).
-- **Live vs Mocked Status:** All 49 unit/readiness tests in `tests/ai/` pass using deterministic mocks. Live Gemini API execution (`scripts/live_gemini_smoke_test.py`) is **NOT RUN** because `GEMINI_API_KEY` is absent in this environment.
+- **Live vs Mocked Status:** All 49 unit/readiness tests in `tests/ai/` pass using deterministic mocks. Live Gemini API execution (`scripts/live_gemini_smoke_test.py --image Image_051.jpg`) ran against `gemini-3.5-flash-lite`: **TEST 1 (`analyzeNotice`), TEST 2 (`answerNoticeQuestion`), and TEST 3 (`classifyIssue` text) PASSED**; **TEST 4 (`classifyIssue` image)** failed with a transient Google API `503 UNAVAILABLE` ("currently experiencing high demand"). Note: `DEFAULT_GEMINI_MODEL` and `GEMINI_MODEL` were updated from `gemini-2.5-flash` (which returned `404 NOT_FOUND`) to `gemini-3.5-flash-lite`.
 
 ---
 
@@ -125,8 +125,8 @@
 | Frontend Build | `cd frontend; npm run build` | `tsc -b && vite build` | — | — | — | Exit code 0 (`dist/` built in ~151ms) |
 | Frontend Lint | `cd frontend; npm run lint` | `oxlint` | — | — | — | 0 warnings, 0 errors across 17 files |
 | Frontend Adapter Unit Tests | `rolldown` + `node --test tests/frontend/test_api_adapters.ts` | Unit tests | 4 | 0 | 0 | 4/4 adapter tests passed |
-| Live Gemini Smoke Test | `scripts/live_gemini_smoke_test.py` | Live Gemini API | 0 | 0 | — | **NOT RUN** (`GEMINI_API_KEY` absent locally) |
-| Interactive Browser Tests | — | E2E Browser | 0 | 0 | — | **NOT RUN** (verified via API integration + adapter unit tests + build/lint) |
+| Live Gemini Smoke Test | `.\.venv\Scripts\python.exe scripts/live_gemini_smoke_test.py --image Image_051.jpg` | Live Gemini API (`gemini-3.5-flash-lite`) | 3 | 1 | 0 | TEST 1, 2, 3 PASSED; TEST 4 failed with transient `503 UNAVAILABLE` |
+| Interactive Browser Tests | — | E2E Browser | 0 | 0 | — | **NOT RUN** (browser subagent hit `429 RESOURCE_EXHAUSTED` quota limit) |
 
 ---
 
@@ -142,6 +142,7 @@
 | WW-06 | Dependencies | Medium | `backend/requirements.txt`, `requirements.txt` | `google-genai` missing from `backend/requirements.txt` | Incomplete merge between root and backend manifests | Added `google-genai>=1.0.0` and unified root manifest | `pip check` + `pytest` | Fixed |
 | WW-07 | Config & Docs | Medium | `.env.example`, `README.md` | Docs claimed Firebase active; `.env.example` limits mismatched | Docs written before SQLite MVP pivot | Updated `README.md` and `.env.example` to reflect SQLite MVP | Manual verification | Fixed |
 | WW-08 | Git Hygiene | Medium | `__pycache__/*.pyc` | Compiled `.pyc` files tracked in Git | Committed before `.gitignore` cleanup | Untracked via `git rm --cached` | `git status` | Fixed |
+| WW-09 | Gemini Config | High | `gemini_service.py`, `config.py`, `.env.example` | Default `gemini-2.5-flash` returned `404 NOT_FOUND` on live API | Deprecated model ID for new keys | Updated default model to `gemini-3.5-flash-lite` | `live_gemini_smoke_test.py` (3/4 passed) | Fixed |
 
 ---
 

@@ -431,7 +431,7 @@ Example `.env.example`:
 ```env
 # Backend (Gemini AI - never expose to frontend)
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 
 # Storage & Persistence (Active MVP)
 STORAGE_BACKEND=sqlite
