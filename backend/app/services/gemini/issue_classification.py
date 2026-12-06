@@ -95,7 +95,16 @@ def classify_issue(
     return result.model_dump()
 
 
-DetailedIssueCategory = IssueCategory
+DetailedIssueCategory = Literal[
+    "pothole",
+    "road",
+    "drainage",
+    "waste",
+    "streetlight",
+    "footpath",
+    "water_supply",
+    "other",
+]
 
 
 class IssueClassificationDetailedResult(BaseModel):

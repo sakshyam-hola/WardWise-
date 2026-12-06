@@ -10,7 +10,12 @@ from typing import Any, Dict, List, Optional
 
 from app.core.config import Settings, get_settings
 from app.schemas.feed import FeedPost, FeedPostType
-from app.schemas.issue import IssueCategory, IssueCreateRequest, IssueReportRecord
+from app.schemas.issue import (
+    IssueCategory,
+    IssueCreateRequest,
+    IssueModerationStats,
+    IssueReportRecord,
+)
 from app.schemas.notice import NoticePublishRequest, NoticeRecord, SourcePage
 
 
@@ -100,6 +105,8 @@ class WardWiseRepository:
                     image_ref TEXT,
                     image_storage_path TEXT,
                     status TEXT NOT NULL,
+                    rejection_reason TEXT,
+                    moderated_at TEXT,
                     created_at TEXT NOT NULL
                 );
 
@@ -133,6 +140,7 @@ class WardWiseRepository:
                 """
             )
             self._ensure_document_columns()
+            self._ensure_issue_columns()
 
     def _ensure_document_columns(self) -> None:
         """Migrate existing documents table to include extraction metadata columns."""
@@ -149,6 +157,20 @@ class WardWiseRepository:
         for col, col_def in migrations.items():
             if col not in existing:
                 self.conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {col_def}")
+
+    def _ensure_issue_columns(self) -> None:
+        """Migrate existing issue_reports table to include moderation metadata columns."""
+        existing = {
+            row["name"]
+            for row in self.conn.execute("PRAGMA table_info(issue_reports)").fetchall()
+        }
+        migrations = {
+            "rejection_reason": "TEXT",
+            "moderated_at": "TEXT",
+        }
+        for col, col_def in migrations.items():
+            if col not in existing:
+                self.conn.execute(f"ALTER TABLE issue_reports ADD COLUMN {col} {col_def}")
 
     def save_notice_document(
         self,
@@ -480,6 +502,36 @@ class WardWiseRepository:
 
         return report, None, None
 
+    def _row_to_issue_report(self, row: sqlite3.Row) -> IssueReportRecord:
+        return IssueReportRecord(
+            id=row["id"],
+            category=IssueCategory(row["category"]),
+            summary=row["summary"],
+            description=row["description"],
+            ward=row["ward"],
+            landmark=row["landmark"],
+            locationText=row["location_text"],
+            hasImage=row["image_storage_path"] is not None,
+            status=row["status"],
+            rejectionReason=row["rejection_reason"],
+            moderatedAt=row["moderated_at"],
+            createdAt=row["created_at"],
+        )
+
+    def get_issue_image_info(self, issue_id: str) -> Optional[tuple[Path, str]]:
+        """Return (image_path, report_status) for an issue report if an image exists on disk."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT image_storage_path, status FROM issue_reports WHERE id = ?",
+                (issue_id,),
+            ).fetchone()
+        if not row or not row["image_storage_path"]:
+            return None
+        path = Path(row["image_storage_path"])
+        if not path.is_file():
+            return None
+        return path, str(row["status"])
+
     def list_pending_issues(self, limit: int = 50) -> List[IssueReportRecord]:
         """Return citizen issue reports awaiting moderator review, newest first."""
         with self._lock:
@@ -492,26 +544,50 @@ class WardWiseRepository:
                 """,
                 (limit,),
             ).fetchall()
-        return [
-            IssueReportRecord(
-                id=row["id"],
-                category=IssueCategory(row["category"]),
-                summary=row["summary"],
-                description=row["description"],
-                ward=row["ward"],
-                landmark=row["landmark"],
-                locationText=row["location_text"],
-                hasImage=row["image_storage_path"] is not None,
-                status=row["status"],
-                createdAt=row["created_at"],
+        return [self._row_to_issue_report(row) for row in rows]
+
+    def list_moderation_issues(
+        self, status_filter: Optional[str] = None, limit: int = 100
+    ) -> tuple[List[IssueReportRecord], IssueModerationStats]:
+        """Return issue reports for moderation (optionally filtered by status) and aggregate counts."""
+        with self._lock:
+            counts_rows = self.conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM issue_reports GROUP BY status"
+            ).fetchall()
+            counts = {row["status"]: int(row["cnt"]) for row in counts_rows}
+            stats = IssueModerationStats(
+                pending=counts.get("awaiting_review", 0),
+                approved=counts.get("approved", 0),
+                rejected=counts.get("rejected", 0),
+                total=sum(counts.values()),
             )
-            for row in rows
-        ]
+
+            if status_filter and status_filter != "all":
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM issue_reports
+                    WHERE status = ?
+                    ORDER BY COALESCE(moderated_at, created_at) DESC, created_at DESC
+                    LIMIT ?
+                    """,
+                    (status_filter, limit),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM issue_reports
+                    ORDER BY COALESCE(moderated_at, created_at) DESC, created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+
+        return [self._row_to_issue_report(row) for row in rows], stats
 
     def moderate_issue_report(
-        self, issue_id: str, action: str
+        self, issue_id: str, action: str, reason: Optional[str] = None
     ) -> Optional[tuple[IssueReportRecord, Optional[str], Optional[FeedPost]]]:
-        """Approve or reject a pending citizen issue report. Approving publishes it to feed_posts."""
+        """Approve or reject a citizen issue report. Approving publishes it to feed_posts."""
         with self._lock:
             row = self.conn.execute(
                 "SELECT * FROM issue_reports WHERE id = ?", (issue_id,)
@@ -520,6 +596,9 @@ class WardWiseRepository:
                 return None
 
             new_status = "approved" if action == "approve" else "rejected"
+            cleaned_reason = reason.strip() if (action == "reject" and reason and reason.strip()) else None
+            moderated_at = utc_now_iso()
+
             report = IssueReportRecord(
                 id=row["id"],
                 category=IssueCategory(row["category"]),
@@ -530,6 +609,8 @@ class WardWiseRepository:
                 locationText=row["location_text"],
                 hasImage=row["image_storage_path"] is not None,
                 status=new_status,
+                rejectionReason=cleaned_reason,
+                moderatedAt=moderated_at,
                 createdAt=row["created_at"],
             )
 
@@ -538,16 +619,39 @@ class WardWiseRepository:
 
             with self.conn:
                 self.conn.execute(
-                    "UPDATE issue_reports SET status = ? WHERE id = ?",
-                    (new_status, issue_id),
+                    """
+                    UPDATE issue_reports
+                    SET status = ?, rejection_reason = ?, moderated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_status, cleaned_reason, moderated_at, issue_id),
                 )
 
                 if action == "approve":
                     existing = self.conn.execute(
-                        "SELECT id FROM feed_posts WHERE reference_id = ? AND post_type = ?",
+                        "SELECT * FROM feed_posts WHERE reference_id = ? AND post_type = ?",
                         (issue_id, FeedPostType.CITIZEN_ISSUE_REPORT.value),
                     ).fetchone()
-                    if not existing:
+                    if existing:
+                        feed_post_id = existing["id"]
+                        feed_item = FeedPost(
+                            id=existing["id"],
+                            postType=FeedPostType(existing["post_type"]),
+                            referenceId=existing["reference_id"],
+                            title=existing["title"],
+                            summary=existing["summary"],
+                            summaryNe=existing["summary_ne"],
+                            category=existing["category"],
+                            issuingAuthority=existing["issuing_authority"],
+                            sourceUrl=existing["source_url"],
+                            location=existing["location"],
+                            status=existing["status"],
+                            isAiSummary=bool(existing["is_ai_summary"]),
+                            isVerifiedGovernment=bool(existing["is_verified_government"]),
+                            createdAt=existing["created_at"],
+                            metadata=json.loads(existing["metadata_json"]),
+                        )
+                    else:
                         feed_post_id = f"post_{uuid.uuid4().hex[:12]}"
                         location_parts = [
                             p for p in [report.ward, report.landmark, report.locationText] if p
@@ -608,6 +712,11 @@ class WardWiseRepository:
                                 json.dumps(feed_item.metadata, ensure_ascii=False),
                             ),
                         )
+                else:
+                    self.conn.execute(
+                        "DELETE FROM feed_posts WHERE reference_id = ? AND post_type = ?",
+                        (issue_id, FeedPostType.CITIZEN_ISSUE_REPORT.value),
+                    )
 
             return report, feed_post_id, feed_item
 

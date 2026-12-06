@@ -64,6 +64,8 @@ class IssueReportRecord(BaseModel):
     locationText: Optional[str] = None
     hasImage: bool = False
     status: str = "awaiting_review"
+    rejectionReason: Optional[str] = None
+    moderatedAt: Optional[str] = None
     disclaimer: str = "Citizen-submitted prototype report awaiting review. Not an official municipal submission."
     createdAt: str
 
@@ -80,6 +82,7 @@ class IssueModerationRequest(BaseModel):
     """Admin moderation action for a pending citizen issue report."""
 
     action: str = Field(..., pattern="^(approve|reject)$")
+    reason: Optional[str] = Field(default=None, max_length=500)
 
 
 class IssueModerationResponse(BaseModel):
@@ -88,3 +91,19 @@ class IssueModerationResponse(BaseModel):
     report: IssueReportRecord
     item: Optional[FeedPost] = None
     feedPostId: Optional[str] = None
+
+
+class IssueModerationStats(BaseModel):
+    """Moderation queue and history counts."""
+
+    pending: int = 0
+    approved: int = 0
+    rejected: int = 0
+    total: int = 0
+
+
+class IssueModerationListResponse(BaseModel):
+    """Response returned by GET /api/issues/moderation."""
+
+    items: List[IssueReportRecord] = Field(default_factory=list)
+    stats: IssueModerationStats

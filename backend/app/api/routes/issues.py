@@ -3,7 +3,7 @@
 import inspect
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -21,6 +21,7 @@ from app.schemas.issue import (
     IssueCategory,
     IssueCreateRequest,
     IssueCreateResponse,
+    IssueModerationListResponse,
     IssueModerationRequest,
     IssueModerationResponse,
     IssueReportRecord,
@@ -227,10 +228,29 @@ def list_pending_issues_endpoint(
     return repo.list_pending_issues()
 
 
+@router.get(
+    "/moderation",
+    response_model=IssueModerationListResponse,
+    summary="List moderation queue, history, and counts (demo-admin)",
+)
+def list_moderation_issues_endpoint(
+    status_filter: Optional[str] = Query(
+        default="all",
+        alias="status",
+        pattern="^(all|awaiting_review|approved|rejected)$",
+    ),
+    _admin_context: dict = Depends(require_demo_admin),
+    repo: WardWiseRepository = Depends(get_repository),
+) -> IssueModerationListResponse:
+    """Return moderation items and aggregate status counts for administrators."""
+    items, stats = repo.list_moderation_issues(status_filter=status_filter)
+    return IssueModerationListResponse(items=items, stats=stats)
+
+
 @router.post(
     "/{issue_id}/moderate",
     response_model=IssueModerationResponse,
-    summary="Approve or reject a pending citizen issue report (demo-admin)",
+    summary="Approve or reject a citizen issue report (demo-admin)",
 )
 def moderate_issue_endpoint(
     issue_id: str,
@@ -238,8 +258,12 @@ def moderate_issue_endpoint(
     _admin_context: dict = Depends(require_demo_admin),
     repo: WardWiseRepository = Depends(get_repository),
 ) -> IssueModerationResponse:
-    """Approve (publish to feed) or reject a pending citizen issue report."""
-    result = repo.moderate_issue_report(issue_id=issue_id, action=payload.action)
+    """Approve (publish to feed) or reject a citizen issue report."""
+    result = repo.moderate_issue_report(
+        issue_id=issue_id,
+        action=payload.action,
+        reason=payload.reason,
+    )
     if not result:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -259,18 +283,28 @@ _ISSUE_EXT_TO_MIME = {
 
 @router.get(
     "/{issue_id}/image",
-    summary="Retrieve a citizen issue image via validated opaque issue ID",
+    summary="Retrieve a citizen issue image (public for approved reports, admin-only otherwise)",
 )
 def get_issue_image_endpoint(
     issue_id: str,
+    x_demo_admin_token: Optional[str] = Header(default=None, alias="X-Demo-Admin-Token"),
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
+    settings: Settings = Depends(get_settings),
     repo: WardWiseRepository = Depends(get_repository),
 ) -> FileResponse:
-    """Serve an uploaded citizen issue image without exposing internal filesystem paths."""
-    image_path = repo.get_issue_image_path(issue_id)
-    if image_path is None:
+    """Serve an uploaded citizen issue image, restricting unapproved images to admins."""
+    image_info = repo.get_issue_image_info(issue_id)
+    if image_info is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Issue image not found.",
+        )
+    image_path, report_status = image_info
+    if report_status != "approved":
+        require_demo_admin(
+            x_demo_admin_token=x_demo_admin_token,
+            authorization=authorization,
+            settings=settings,
         )
     media_type = _ISSUE_EXT_TO_MIME.get(image_path.suffix.lower(), "application/octet-stream")
     return FileResponse(

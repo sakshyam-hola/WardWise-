@@ -353,7 +353,7 @@ def test_citizen_issue_analyze_confirm_and_feed_filtering(test_env):
     )
     assert unconfirmed.status_code == 400
 
-    # 3. Citizen-confirmed issue saves with status=awaiting_review and appears in feed
+    # 3. Citizen-confirmed issue saves with status=awaiting_review and is held from feed until approved
     created = client.post(
         "/api/issues",
         json={
@@ -375,7 +375,19 @@ def test_citizen_issue_analyze_confirm_and_feed_filtering(test_env):
     assert "imageStoragePath" not in report
     assert "image_storage_path" not in report
 
-    # 4. Feed filtering
+    # Pending report must not appear in public feed before admin approval
+    assert client.get("/api/feed?filter=all").json()["total"] == 0
+
+    # Approve via admin moderation
+    mod = client.post(
+        f"/api/issues/{report['id']}/moderate",
+        json={"action": "approve"},
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
+    )
+    assert mod.status_code == 200, mod.text
+    assert mod.json()["report"]["status"] == "approved"
+
+    # 4. Feed filtering after approval
     all_feed = client.get("/api/feed?filter=all").json()
     assert all_feed["total"] == 1
     assert all_feed["items"][0]["postType"] == "citizen_issue_report"
@@ -635,19 +647,30 @@ def test_member1_frontend_adapter_contracts(test_env):
     assert issue_sub.status_code == 201, issue_sub.text
     sub_json = issue_sub.json()
     rep = sub_json["report"]
-    item = sub_json["item"]
     assert rep["status"] == "awaiting_review"
     assert rep["hasImage"] is True
-    assert item["id"] == sub_json["feedPostId"]
+    assert sub_json["item"] is None
+    assert sub_json["feedPostId"] is None
+
+    # Approve the report so it enters the public feed
+    mod = client.post(
+        f"/api/issues/{rep['id']}/moderate",
+        json={"action": "approve"},
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
+    )
+    assert mod.status_code == 200, mod.text
+    mod_json = mod.json()
+    item = mod_json["item"]
+    assert item["id"] == mod_json["feedPostId"]
     assert item["postType"] == "citizen_issue_report"
     assert item["referenceId"] == rep["id"]
-    assert item["status"] == "awaiting_review"
+    assert item["status"] == "approved"
     assert item["isVerifiedGovernment"] is False
     assert item["metadata"]["ward"] == "Ward 5"
     assert item["metadata"]["description"] == "Blocked drain overflowing onto road"
     assert item["metadata"]["imageRef"].startswith("img_")
 
-    # 6. Feed returns { items: [...] } containing both notice and citizen report
+    # 6. Feed returns { items: [...] } containing both notice and approved citizen report
     feed = client.get("/api/feed").json()
     assert len(feed["items"]) == 2
     feed_issue = next(p for p in feed["items"] if p["postType"] == "citizen_issue_report")
@@ -671,7 +694,7 @@ def test_feed_type_ward_and_backward_compatible_filters(test_env):
     )
 
     # Create 2 citizen reports: Ward 4 and Ward 7
-    client.post(
+    r1 = client.post(
         "/api/issues",
         json={
             "description": "Pothole near Ward 4 school",
@@ -680,8 +703,8 @@ def test_feed_type_ward_and_backward_compatible_filters(test_env):
             "locationText": "School Road",
             "citizenConfirmed": True,
         },
-    )
-    client.post(
+    ).json()["report"]["id"]
+    r2 = client.post(
         "/api/issues",
         json={
             "description": "Broken streetlight in Ward 7",
@@ -690,7 +713,15 @@ def test_feed_type_ward_and_backward_compatible_filters(test_env):
             "locationText": "Temple Chowk",
             "citizenConfirmed": True,
         },
-    )
+    ).json()["report"]["id"]
+
+    for rid in (r1, r2):
+        mod = client.post(
+            f"/api/issues/{rid}/moderate",
+            json={"action": "approve"},
+            headers={"X-Demo-Admin-Token": "test-demo-token"},
+        )
+        assert mod.status_code == 200
 
     # type filtering
     assert client.get("/api/feed?type=all").json()["total"] == 3
@@ -777,6 +808,105 @@ def test_production_admin_auth_fails_closed(test_env):
         headers={"X-Demo-Admin-Token": "strong-prod-token-123"},
     )
     assert res_ok.status_code == 201
+
+
+def test_moderation_security_and_workflow(test_env):
+    """Verify moderation auth, image protection, idempotent approval, rejection, and history counts."""
+    client, _, _ = test_env
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+    # Submit 2 citizen reports with photos
+    r1 = client.post(
+        "/api/issues",
+        data={
+            "description": "Large pothole near Ward 2 clinic",
+            "location": "Ward 2 Clinic Road",
+            "category": "pothole",
+            "confirmedByCitizen": "true",
+            "ward": "Ward 2",
+        },
+        files={"image": ("pothole.png", png_bytes, "image/png")},
+    ).json()["report"]["id"]
+
+    r2 = client.post(
+        "/api/issues",
+        data={
+            "description": "Spam or duplicate test report",
+            "location": "Ward 3",
+            "category": "other",
+            "confirmedByCitizen": "true",
+            "ward": "Ward 3",
+        },
+        files={"image": ("other.png", png_bytes, "image/png")},
+    ).json()["report"]["id"]
+
+    # 1. Anonymous and X-Admin-Role-only requests are rejected on all moderation endpoints
+    for method, url, kwargs in [
+        ("GET", "/api/issues/pending", {}),
+        ("GET", "/api/issues/moderation", {}),
+        ("POST", f"/api/issues/{r1}/moderate", {"json": {"action": "approve"}}),
+    ]:
+        assert client.request(method, url, **kwargs).status_code == 401
+        assert client.request(
+            method, url, headers={"X-Admin-Role": "demo-admin"}, **kwargs
+        ).status_code == 401
+        assert client.request(
+            method, url, headers={"X-Demo-Admin-Token": "wrong-token"}, **kwargs
+        ).status_code == 403
+
+    # 2. Private report images for pending reports are protected
+    assert client.get(f"/api/issues/{r1}/image").status_code == 401
+    assert client.get(
+        f"/api/issues/{r1}/image", headers={"X-Demo-Admin-Token": "wrong-token"}
+    ).status_code == 403
+    assert client.get(
+        f"/api/issues/{r1}/image", headers={"X-Demo-Admin-Token": "test-demo-token"}
+    ).status_code == 200
+
+    # 3. Pending reports never appear in public feed
+    assert client.get("/api/feed").json()["total"] == 0
+
+    # 4. Approve r1 twice -> idempotent, no duplicate feed entries, image becomes public
+    a1 = client.post(
+        f"/api/issues/{r1}/moderate",
+        json={"action": "approve"},
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
+    )
+    assert a1.status_code == 200
+    a2 = client.post(
+        f"/api/issues/{r1}/moderate",
+        json={"action": "approve"},
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
+    )
+    assert a2.status_code == 200
+    assert a1.json()["feedPostId"] == a2.json()["feedPostId"]
+    assert client.get("/api/feed").json()["total"] == 1
+    assert client.get(f"/api/issues/{r1}/image").status_code == 200
+
+    # 5. Reject r2 with reason -> stays hidden from feed and image stays protected
+    rej = client.post(
+        f"/api/issues/{r2}/moderate",
+        json={"action": "reject", "reason": "Insufficient location detail"},
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
+    )
+    assert rej.status_code == 200
+    rej_report = rej.json()["report"]
+    assert rej_report["status"] == "rejected"
+    assert rej_report["rejectionReason"] == "Insufficient location detail"
+    assert rej_report["moderatedAt"] is not None
+    assert client.get("/api/feed").json()["total"] == 1
+    assert client.get(f"/api/issues/{r2}/image").status_code == 401
+
+    # 6. Moderation history and counts
+    mod_list = client.get(
+        "/api/issues/moderation",
+        headers={"X-Demo-Admin-Token": "test-demo-token"},
+    )
+    assert mod_list.status_code == 200
+    body = mod_list.json()
+    assert body["stats"] == {"pending": 0, "approved": 1, "rejected": 1, "total": 2}
+    assert len(body["items"]) == 2
+
 
 
 

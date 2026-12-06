@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from '../components/layout/AppLayout';
+import { AdminModerationPage } from '../features/admin/AdminModerationPage';
 import { CommunityFeedPage } from '../features/feed/CommunityFeedPage';
 import { ReportIssuePage } from '../features/issues/ReportIssuePage';
 import { NoticeDetailsPage } from '../features/notices/NoticeDetailsPage';
@@ -33,6 +34,7 @@ export function App() {
           />
           <Route path="/report" element={<ReportIssuePage />} />
           <Route path="/admin/import" element={<NoticeImportPage />} />
+          <Route path="/admin/moderation" element={<AdminModerationPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppLayout>

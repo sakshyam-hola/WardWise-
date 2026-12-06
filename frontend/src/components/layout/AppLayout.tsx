@@ -55,6 +55,12 @@ export function AppLayout({ children, mockMode, onToggleMockMode }: AppLayoutPro
             >
               Admin / Notice Import
             </NavLink>
+            <NavLink
+              to="/admin/moderation"
+              className={({ isActive }) => `ww-nav-link${isActive ? ' active' : ''}`}
+            >
+              Moderation
+            </NavLink>
           </nav>
         </div>
       </header>

@@ -569,7 +569,23 @@ export interface PendingIssueReport {
   locationText?: string | null;
   hasImage: boolean;
   status: string;
+  rejectionReason?: string | null;
+  moderatedAt?: string | null;
   createdAt: string;
+}
+
+export type ModerationStatusFilter = 'all' | 'awaiting_review' | 'approved' | 'rejected';
+
+export interface IssueModerationStats {
+  pending: number;
+  approved: number;
+  rejected: number;
+  total: number;
+}
+
+export interface ModerationListResponse {
+  items: PendingIssueReport[];
+  stats: IssueModerationStats;
 }
 
 export async function getPendingIssues(adminToken: string): Promise<PendingIssueReport[]> {
@@ -583,12 +599,35 @@ export async function getPendingIssues(adminToken: string): Promise<PendingIssue
   });
 }
 
+export async function getModerationIssues(
+  adminToken: string,
+  status: ModerationStatusFilter = 'all'
+): Promise<ModerationListResponse> {
+  if (isMockModeEnabled()) {
+    return {
+      items: [],
+      stats: { pending: 0, approved: 0, rejected: 0, total: 0 },
+    };
+  }
+  const params = new URLSearchParams({ status });
+  return requestJson<ModerationListResponse>(`/api/issues/moderation?${params.toString()}`, {
+    headers: {
+      'X-Demo-Admin-Token': adminToken.trim(),
+    },
+  });
+}
+
 export async function moderateIssue(
   issueId: string,
   action: 'approve' | 'reject',
-  adminToken: string
-): Promise<{ status: string }> {
-  const res = await requestJson<{ report: { status: string } }>(
+  adminToken: string,
+  reason?: string
+): Promise<{ report: PendingIssueReport }> {
+  const payload: { action: 'approve' | 'reject'; reason?: string } = { action };
+  if (action === 'reject' && reason && reason.trim()) {
+    payload.reason = reason.trim();
+  }
+  const res = await requestJson<{ report: PendingIssueReport }>(
     `/api/issues/${encodeURIComponent(issueId)}/moderate`,
     {
       method: 'POST',
@@ -596,8 +635,38 @@ export async function moderateIssue(
         'Content-Type': 'application/json',
         'X-Demo-Admin-Token': adminToken.trim(),
       },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(payload),
     }
   );
-  return { status: res.report.status };
+  return { report: res.report };
+}
+
+export async function fetchProtectedIssueImage(
+  issueId: string,
+  adminToken: string,
+  signal?: AbortSignal
+): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/issues/${encodeURIComponent(issueId)}/image`,
+      {
+        headers: {
+          'X-Demo-Admin-Token': adminToken.trim(),
+        },
+        signal,
+      }
+    );
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError('Unable to load issue photograph from backend.', undefined, true);
+  }
+  if (!response.ok) {
+    const message = await parseErrorMessage(response);
+    throw new ApiError(message, response.status, false);
+  }
+  const blob = await response.blob();
+  return URL.createObjectURL(blob);
 }
